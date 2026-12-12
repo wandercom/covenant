@@ -52,9 +52,17 @@ def write_envelope(tmp_path, **shapes):
     return path
 
 
+def caller_runtime(name):
+    executable = shutil.which(name)
+    if executable is None:
+        pytest.skip(f"The {name} consumer case requires {name} on PATH")
+    return executable
+
+
 def test_bash_pipe_validates_the_real_export(consumer, tmp_path):
     """A missing entry point, rejected exporter dialect or ignored minimum breaks the pipe."""
     cli, env = consumer
+    bash = caller_runtime("bash")
     artifact = tmp_path / EXPORTED.name
     shutil.copyfile(EXPORTED, artifact)
     event = {
@@ -72,7 +80,7 @@ def test_bash_pipe_validates_the_real_export(consumer, tmp_path):
     ]:
         result = run(
             [
-                shutil.which("bash") or "bash", "-o", "pipefail", "-c",
+                bash, "-o", "pipefail", "-c",
                 'printf "%s" "$1" | "$2" "$3" request',
                 "consumer", json.dumps(event | changes), cli, artifact,
             ],
@@ -84,6 +92,7 @@ def test_bash_pipe_validates_the_real_export(consumer, tmp_path):
 def test_ruby_file_consumer_selects_the_requested_shape(consumer, tmp_path):
     """A caller gets opposite decisions for the same file under disjoint shapes."""
     cli, env = consumer
+    ruby = caller_runtime("ruby")
     envelope = write_envelope(tmp_path, request={"type": "integer"}, response={"type": "string"})
     instance = tmp_path / "sample text.json"
     instance.write_text('"雪"', encoding="utf-8")
@@ -97,7 +106,7 @@ def test_ruby_file_consumer_selects_the_requested_shape(consumer, tmp_path):
     for side, expected in [("response", ["valid", 0]), ("request", ["invalid", 1])]:
         result = run(
             [
-                shutil.which("ruby") or "ruby", "-rjson", "-ropen3", "-e", script,
+                ruby, "-rjson", "-ropen3", "-e", script,
                 cli, envelope, side, instance,
             ],
             tmp_path, env,
@@ -154,6 +163,18 @@ def test_usage_and_missing_files_report_machine_readable_errors(consumer, tmp_pa
     missing = tmp_path / "absent.json"
     for args in ([envelope, "sample"], [missing, "request"], [envelope, "request", missing]):
         expect(run([cli, *args], tmp_path, env, b"8"), "error", 2)
+
+
+def test_selected_unknown_dialect_reports_unsupported(consumer, tmp_path):
+    """Silently using a default dialect would classify 8 as valid on both sides."""
+    cli, env = consumer
+    envelope = write_envelope(
+        tmp_path,
+        request={"$schema": "https://json-schema.org/draft/2019-09/schema#", "type": "integer"},
+        response={"$schema": "urn:example:unknown-schema-dialect", "type": "integer"},
+    )
+    expect(run([cli, envelope, "request"], tmp_path, env, b"8"), "valid", 0)
+    expect(run([cli, envelope, "response"], tmp_path, env, b"8"), "error", 2)
 
 
 def test_references_use_the_selected_schema_document(consumer, tmp_path):
