@@ -1,9 +1,8 @@
 """Consumer contract for the installed covenant-validate command.
 
-Run with python -m pytest py/tests/test_consumer_cli.py from the checkout.
-The pytest environment supplies pip, the project's setuptools build requirements
-and its validation dependencies. Bash and Ruby must be installed on the host.
-The package install below is local, non-editable and offline.
+Run python -m pytest py/tests/test_consumer_cli.py with the Python environment
+that has the wheel and its validation dependencies installed. The subprocess
+cases also require Bash and Ruby.
 """
 
 import json
@@ -11,7 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
+import sysconfig
 
 import pytest
 
@@ -26,44 +25,16 @@ def run(argv, cwd, env, data=b""):
     )
 
 
-def clean_env(home):
-    return {
-        "HOME": str(home),
-        "PATH": os.defpath,
+@pytest.fixture
+def consumer(tmp_path):
+    scripts = sysconfig.get_path("scripts")
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": os.pathsep.join((scripts, os.defpath)),
         "PYTHONNOUSERSITE": "1",
         "PYTHONIOENCODING": "utf-8",
-        "PIP_CONFIG_FILE": os.devnull,
     }
-
-
-@pytest.fixture(scope="session")
-def installed(tmp_path_factory):
-    work = tmp_path_factory.mktemp("consumer-install")
-    target = work / "installed"
-    env = clean_env(work)
-    # Install the checkout under test, even when an older CLI is already on PATH.
-    for project in (ROOT / "py", ROOT):
-        if (project / "pyproject.toml").is_file() or (project / "setup.py").is_file():
-            break
-    else:
-        pytest.fail("The checkout has no Python package to install for the CLI tests")
-    result = run(
-        [
-            sys.executable, "-m", "pip", "--disable-pip-version-check", "install",
-            "--no-index", "--no-deps", "--no-build-isolation", "--no-cache-dir",
-            "--target", str(target), str(project),
-        ],
-        work, env,
-    )
-    assert result.returncode == 0, (result.stdout, result.stderr)
-    return target
-
-
-@pytest.fixture
-def consumer(installed, tmp_path):
-    env = clean_env(tmp_path)
-    env["PYTHONPATH"] = str(installed)
-    return installed / "bin" / "covenant-validate", env
+    return Path(scripts) / "covenant-validate", env
 
 
 def expect(result, status, exit_code):
@@ -93,14 +64,17 @@ def test_bash_pipe_validates_the_real_export(consumer, tmp_path):
         "occurred_at": "2001-01-01T00:00:00Z",
         "payload": {"quantity": 8, "note": "snow"},
     }
-    # The exported request sets schema_version.minimum to 1.
-    for version, status, code in [(1, "valid", 0), (0, "invalid", 1)]:
-        event["schema_version"] = version
+    # The minimum is an assertion. The uuid and date-time formats are annotations.
+    for changes, status, code in [
+        ({}, "valid", 0),
+        ({"schema_version": 0}, "invalid", 1),
+        ({"event_id": "sample-id", "occurred_at": "sample-time"}, "valid", 0),
+    ]:
         result = run(
             [
                 shutil.which("bash") or "bash", "-o", "pipefail", "-c",
                 'printf "%s" "$1" | "$2" "$3" request',
-                "consumer", json.dumps(event), cli, artifact,
+                "consumer", json.dumps(event | changes), cli, artifact,
             ],
             tmp_path, env,
         )
