@@ -10,6 +10,12 @@ from pathlib import Path
 from typing import Any
 
 
+_SUPPORTED_ROOT_DIALECTS = (
+    "https://json-schema.org/draft/2020-12/schema",
+    "https://json-schema.org/draft/2019-09/schema",
+)
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         # Argument errors use the same JSON output as other input errors.
@@ -54,6 +60,10 @@ def _validate(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         Draft202012Validator.check_schema(schema)
     except SchemaError as exc:
         raise ValueError(f"invalid {args.direction} schema: {exc.message}") from exc
+    if isinstance(schema, dict) and "$schema" in schema:
+        dialect = schema["$schema"]
+        if dialect.removesuffix("#") not in _SUPPORTED_ROOT_DIALECTS:
+            raise ValueError(f"unsupported {args.direction} schema dialect: {dialect}")
     validator = Draft202012Validator(schema, registry=Registry())
     instance = _read_json(None if args.instance == "-" else Path(args.instance))
     error = next(validator.iter_errors(instance), None)

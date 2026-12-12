@@ -214,9 +214,11 @@ Each validation writes one JSON object to stdout.
 | `invalid` | 1 | The instance violates the shape. `path` lists the keys and indexes leading to the violation. An empty list denotes the root. |
 | `error` | 2 | Validation could not run. `message` describes the problem, such as a missing shape, malformed input, or unresolved reference. |
 
-The envelope needs a nonempty string `contract_id`. Validation uses the Python
-runtime's `jsonschema.Draft202012Validator`, including for shapes carrying the
-exporter's 2019-09 annotation. Instance `format` keywords are annotations.
+The envelope needs a nonempty string `contract_id`. The selected shape may omit
+`$schema` or declare the standard HTTPS schema URI for 2020-12 or the exporter's
+2019-09 draft, with an optional trailing `#`. Other root declarations produce
+`error` (exit 2). In all supported cases the CLI uses the Python runtime's
+`jsonschema.Draft202012Validator`. Instance `format` keywords are annotations.
 Fragment references such as `#/$defs/quantity` start at the selected shape.
 Reference resolution is offline. External files and network retrieval are
 unsupported. Fractional and exponent-form numbers use finite Python floats.
