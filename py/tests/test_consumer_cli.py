@@ -42,11 +42,10 @@ def installed(tmp_path_factory):
     target = work / "installed"
     env = clean_env(work)
     # Install the checkout under test, even when an older CLI is already on PATH.
-    project = next(
-        (p for p in (ROOT / "py", ROOT) if (p / "pyproject.toml").is_file()),
-        None,
-    )
-    if project is None:
+    for project in (ROOT / "py", ROOT):
+        if (project / "pyproject.toml").is_file() or (project / "setup.py").is_file():
+            break
+    else:
         pytest.fail("The checkout has no Python package to install for the CLI tests")
     result = run(
         [
@@ -131,3 +130,75 @@ def test_ruby_file_consumer_selects_the_requested_shape(consumer, tmp_path):
         )
         assert result.returncode == 0, (result.stdout, result.stderr)
         assert json.loads(result.stdout) == expected
+
+
+@pytest.mark.parametrize(
+    "data, status, code",
+    [
+        pytest.param(b"null", "valid", 0, id="valid-json-null"),
+        pytest.param(b'"\xff"', "error", 2, id="invalid-utf8-inside-json-string"),
+        pytest.param('"snow"'.encode("utf-16"), "error", 2, id="valid-json-wrong-encoding"),
+        pytest.param(b"1 2", "error", 2, id="two-json-values"),
+        pytest.param(b"NaN", "error", 2, id="non-json-number"),
+        pytest.param(b"", "error", 2, id="empty-stream"),
+    ],
+)
+def test_explicit_stdin_requires_one_utf8_json_instance(consumer, tmp_path, data, status, code):
+    """Even an unconstrained shape must distinguish unreadable input from a valid value."""
+    cli, env = consumer
+    envelope = write_envelope(tmp_path, request={})
+    argv = [cli, envelope, "request", "-"]
+    expect(run(argv, tmp_path, env, data), status, code)
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        pytest.param(b"{", id="malformed-envelope-json"),
+        pytest.param(b'[]', id="non-object-envelope"),
+        pytest.param(b'{"request": {}}', id="missing-contract-id"),
+        pytest.param(b'{"contract_id": "", "request": {}}', id="empty-contract-id"),
+        pytest.param(b'{"contract_id": 8, "request": {}}', id="non-string-contract-id"),
+        pytest.param(b'{"contract_id": "sample", "response": {}}', id="missing-request"),
+        pytest.param(
+            b'{"contract_id": "sample", "request": {"type": "quantity"}}', id="bad-schema"
+        ),
+    ],
+)
+def test_bad_or_unsupported_envelope_reports_error(consumer, tmp_path, contents):
+    """A missing operation or malformed contract cannot classify an instance."""
+    cli, env = consumer
+    envelope = tmp_path / "local.json"
+    envelope.write_bytes(contents)
+    expect(run([cli, envelope, "request"], tmp_path, env, b"8"), "error", 2)
+
+
+def test_usage_and_missing_files_report_machine_readable_errors(consumer, tmp_path):
+    """Argument parsing and file-open failures still reach the CLI's JSON error contract."""
+    cli, env = consumer
+    envelope = write_envelope(tmp_path, request={"type": "integer"})
+    missing = tmp_path / "absent.json"
+    for args in ([envelope, "sample"], [missing, "request"], [envelope, "request", missing]):
+        expect(run([cli, *args], tmp_path, env, b"8"), "error", 2)
+
+
+def test_references_use_the_selected_schema_document(consumer, tmp_path):
+    """Ignoring fragments or using a separate file as the schema changes the decision."""
+    cli, env = consumer
+    quantity = {"type": "integer", "minimum": 1}
+    selected = {
+        "$schema": "https://json-schema.org/draft/2019-09/schema#",
+        "$defs": {"quantity": quantity},
+        "$ref": "#/$defs/quantity",
+    }
+    # The unselected side is a well-formed schema. Resolving it would require
+    # leaving this document, but it has no bearing on a request decision.
+    separate = tmp_path / "separate.json"
+    separate.write_text(json.dumps(quantity), encoding="utf-8")
+    envelope = write_envelope(tmp_path, request=selected, response={"$ref": separate.as_uri()})
+    for data, status, code in [(b"1", "valid", 0), (b"0", "invalid", 1)]:
+        expect(run([cli, envelope, "request", "-"], tmp_path, env, data), status, code)
+
+    # The on-disk schema exists and would accept 1. A successful resolution
+    # would therefore return valid, exposing accidental external-file support.
+    expect(run([cli, envelope, "response", "-"], tmp_path, env, b"1"), "error", 2)
