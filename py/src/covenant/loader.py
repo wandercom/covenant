@@ -20,8 +20,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping
 
-import yaml
-
 from .errors import CovenantError
 from .types import (
     Contract,
@@ -97,6 +95,8 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
+    import yaml
+
     if not path.exists():
         raise CovenantError(f"covenant.loader: file not found: {path}")
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
