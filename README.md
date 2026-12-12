@@ -182,6 +182,46 @@ CI runs `covenant-export --check`; if Zod source changed without a
 matching artifact bump the build fails with a list of out-of-sync
 files.
 
+## Validate an exported shape from the command line
+
+Install from the repository root with `python -m pip install .` (Python 3.11+).
+Run `covenant-validate ENVELOPE {request,response} [INSTANCE|-]`. The command
+reads one local envelope and checks one UTF-8 JSON value against the selected
+shape. Omit the instance path or pass `-` to read standard input.
+
+Save this example envelope as `batch.json`.
+
+```json
+{
+  "contract_id": "sample.batch",
+  "request": {"type": "integer", "minimum": 1},
+  "response": {"type": "string"}
+}
+```
+
+```sh
+printf '3\n' | covenant-validate batch.json request
+# {"status": "valid"}
+printf '"ready"\n' > result.json
+covenant-validate batch.json response result.json
+```
+
+Each validation writes one JSON object to stdout.
+
+| Status | Exit | Meaning |
+| --- | --- | --- |
+| `valid` | 0 | The instance satisfies the selected shape. |
+| `invalid` | 1 | The instance violates the shape. `path` lists the keys and indexes leading to the violation. An empty list denotes the root. |
+| `error` | 2 | Validation could not run. `message` describes the problem, such as a missing shape, malformed input, or unresolved reference. |
+
+The envelope needs a nonempty string `contract_id`. Validation uses the Python
+runtime's `jsonschema.Draft202012Validator`, including for shapes carrying the
+exporter's 2019-09 annotation. Instance `format` keywords are annotations.
+Fragment references such as `#/$defs/quantity` start at the selected shape.
+Reference resolution is offline. External files and network retrieval are
+unsupported. Fractional and exponent-form numbers use finite Python floats.
+Policy and violation budgets apply through the in-process runtime.
+
 ## Python usage
 
 ```bash
